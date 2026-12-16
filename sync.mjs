@@ -52,22 +52,41 @@ function extraerPartidos(data, clubId) {
 }
 
 const browser = await chromium.launch({ headless: true });
-const page = await browser.newPage();
+const context = await browser.newContext({
+  userAgent:
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  locale: 'es-ES'
+});
+const page = await context.newPage();
+
+page.on('response', (res) => {
+  if (res.url().includes('sidgad')) {
+    console.log('SIDGAD:', res.status(), res.url());
+  }
+});
+
 const porIdp = new Map();
 
 for (const url of URLS) {
-  const ligaId = new URL(url).searchParams.get('liga');
+  console.log('Abriendo:', url);
   const promesa = page.waitForResponse(
     (res) =>
-      res.url().includes('api.sidgad.com') &&
-      res.url().includes('/hl/calendar/') &&
-      (!ligaId || res.url().includes(`id=${ligaId}`)) &&
+      res.url().includes('https://sidgad.com') &&
+      res.url().includes('calendar') &&
+      res.request().method() === 'GET' &&
       res.status() === 200,
-    { timeout: 30000 }
+    { timeout: 60000 }
   );
 
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
-  const data = await (await promesa).json();
+  await page.goto(url, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {});
+
+  let data;
+  try {
+    data = await (await promesa).json();
+  } catch (err) {
+    console.log('Título cargado:', await page.title());
+    throw err;
+  }
 
   for (const partido of extraerPartidos(data, CLUB_ID)) {
     porIdp.set(String(partido.idp), partido);
@@ -75,6 +94,8 @@ for (const url of URLS) {
 }
 
 await browser.close();
+console.log('Partidos filtrados:', porIdp.size);
+
 
 const partidos = [...porIdp.values()];
 const res = await fetch(SHEETS_WEBHOOK, {
